@@ -1,0 +1,268 @@
+@startuml
+title Sequence -- Подтверждение подозрительной операции
+
+autonumber "<b>[000]"
+
+skinparam sequenceMessageAlign center
+skinparam BoxPadding 8
+skinparam maxMessageSize 220
+skinparam responseMessageBelowArrow true
+
+actor "Клиент" as client
+actor "Оператор КЦ" as operator
+
+participant "Мобильное приложение" as app
+participant "Система КЦ" as cc
+participant "Confirmation API" as api
+participant "Auth Service" as auth
+participant "Decision Orchestrator" as orch
+database "Case Store" as store
+participant "Антифрод" as antifraud
+participant "Процессинг" as processing
+participant "Управление картами" as cards
+participant "Notification Adapter" as notify
+participant "Push-сервис" as push
+participant "Audit Adapter" as audit
+database "Audit Log" as auditlog
+
+== Триггер подозрительной операции ==
+
+antifraud -> orch: SuspiciousOperationDetected [Webhook]\nТриггер, не итоговое решение
+activate orch
+
+note right of orch
+Webhook от антифрода на этом шаге
+используется только как триггер:
+"операция подозрительная, нужно спросить клиента".
+
+Итоговое риск-решение после ответа клиента
+будет запрошено синхронно через REST.
+end note
+
+orch -> store: Создать кейс подтверждения [SQL]
+store --> orch: Кейс создан [SQL]
+
+orch -> processing: Проверить статус операции и окно удержания [SOAP]
+processing --> orch: Операция удержана, ответ клиента ещё возможен [SOAP]
+
+orch -> cards: Проверить статус карты [SOAP]
+cards --> orch: Карта активна [SOAP]
+
+orch -> notify: Запустить уведомление клиента [REST-int]
+activate notify
+
+notify -> push: Отправить push [REST]
+push -> app: Доставить push [Push]
+
+notify --> orch: Push принят к доставке [REST-int]
+deactivate notify
+
+app -> client: Показать уведомление [UI]
+
+orch -> audit: Событие создания кейса и отправки уведомления [REST-int]
+audit -> auditlog: Записать событие [REST]
+
+deactivate orch
+
+== Ответ клиента ==
+
+alt Клиент подтверждает, антифрод синхронно разрешает
+    client -> app: Подтвердить операцию [UI]
+
+    app -> api: Отправить подтверждение клиента [REST]
+    activate api
+
+    api -> auth: Проверить усиленную аутентификацию [REST]
+    activate auth
+    auth --> api: SCA пройдена [REST]
+    deactivate auth
+
+    api -> orch: Команда подтверждения клиента [REST-int]
+    activate orch
+
+    orch -> store: Сохранить ответ клиента [SQL]
+    store --> orch: Ответ сохранён [SQL]
+
+    orch -> processing: Повторно проверить статус операции [SOAP]
+    processing --> orch: Операция всё ещё может быть обработана [SOAP]
+
+    orch -> antifraud: EvaluateClientResponse\nПередать подтверждение клиента [REST sync]
+    activate antifraud
+
+    note right of antifraud
+На этом шаге антифрод возвращает
+риск-решение синхронно в рамках REST-запроса.
+
+Оркестратор не ждёт webhook,
+поэтому запрос приложения не подвешен
+в ожидании асинхронного события.
+    end note
+
+    antifraud --> orch: Риск-решение: разрешить [REST sync]
+    deactivate antifraud
+
+    orch -> store: Сохранить итоговый статус: разрешено [SQL]
+    store --> orch: Статус сохранён [SQL]
+
+    orch -> audit: Ответ клиента и риск-решение [REST-int]
+    audit -> auditlog: Записать аудит [REST]
+
+    orch --> api: Итоговый статус: разрешено [REST-int]
+    deactivate orch
+
+    api --> app: Итоговый статус: операция подтверждена [REST]
+    deactivate api
+
+    app -> client: Показать итоговый статус [UI]
+
+else Клиент отклоняет операцию
+    client -> app: Отклонить операцию [UI]
+
+    app -> api: Отправить отказ клиента [REST]
+    activate api
+
+    api -> auth: Проверить усиленную аутентификацию [REST]
+    activate auth
+    auth --> api: SCA пройдена [REST]
+    deactivate auth
+
+    api -> orch: Команда отклонения операции [REST-int]
+    activate orch
+
+    orch -> store: Сохранить отказ клиента [SQL]
+    store --> orch: Отказ сохранён [SQL]
+
+    orch -> antifraud: EvaluateClientResponse\nПередать отказ клиента [REST sync]
+    activate antifraud
+    antifraud --> orch: Риск-решение: отклонить [REST sync]
+    deactivate antifraud
+
+    orch -> processing: Проверить итоговый статус операции [SOAP]
+    processing --> orch: Операция не исполнена / будет отклонена [SOAP]
+
+    orch -> store: Сохранить итоговый статус: отклонено [SQL]
+    store --> orch: Статус сохранён [SQL]
+
+    orch -> audit: Отказ клиента и риск-решение [REST-int]
+    audit -> auditlog: Записать аудит [REST]
+
+    orch --> api: Итоговый статус: отклонено [REST-int]
+    deactivate orch
+
+    api --> app: Итоговый статус: операция отклонена [REST]
+    deactivate api
+
+    app -> client: Показать отказ [UI]
+
+else Антифрод недоступен или требуется ручная проверка
+    client -> app: Ответить по операции [UI]
+
+    app -> api: Отправить ответ клиента [REST]
+    activate api
+
+    api -> auth: Проверить усиленную аутентификацию [REST]
+    activate auth
+    auth --> api: SCA пройдена [REST]
+    deactivate auth
+
+    api -> orch: Команда клиента [REST-int]
+    activate orch
+
+    orch -> store: Сохранить ответ клиента [SQL]
+    store --> orch: Ответ сохранён [SQL]
+
+    orch -> antifraud: EvaluateClientResponse\nПередать ответ клиента [REST sync]
+    activate antifraud
+
+    alt Антифрод недоступен или тайм-аут синхронного вызова
+        antifraud -x orch: Ошибка или тайм-аут [REST sync]
+
+        orch -> store: Статус: ожидает повтора / техническая проверка [SQL]
+        store --> orch: Статус сохранён [SQL]
+
+        orch -> audit: Ошибка интеграции с антифродом [REST-int]
+        audit -> auditlog: Записать аудит [REST]
+
+        orch --> api: Промежуточный статус: на проверке [REST-int]
+
+    else Антифрод синхронно вернул решение о ручной проверке
+        antifraud --> orch: Риск-решение: нужна ручная проверка [REST sync]
+        deactivate antifraud
+
+        orch -> store: Статус: ручная проверка [SQL]
+        store --> orch: Статус сохранён [SQL]
+
+        orch -> audit: Назначена ручная проверка [REST-int]
+        audit -> auditlog: Записать аудит [REST]
+
+        orch --> api: Промежуточный статус: ручная проверка [REST-int]
+    end
+
+    deactivate orch
+
+    api --> app: Промежуточный статус: на проверке [REST]
+    deactivate api
+
+    app -> client: Показать промежуточный статус [UI]
+
+    opt Клиент обращается в контакт-центр
+        operator -> cc: Открыть карточку операции [UI]
+
+        cc -> api: Запросить статус кейса [REST]
+        activate api
+
+        api -> store: Прочитать кейс [SQL]
+        store --> api: Текущий статус и следующий шаг [SQL]
+
+        api --> cc: Единый статус для оператора [REST]
+        deactivate api
+
+        cc -> operator: Показать инструкцию [UI]
+    end
+end
+
+== Последующие изменения статуса ==
+
+opt Внешний статус изменился после ответа клиенту
+    antifraud -> orch: FraudStatusChanged [Webhook]\nПоследующее изменение статуса
+    activate orch
+
+    note right of orch
+Этот webhook не используется
+для ответа на исходный запрос приложения.
+
+Он обновляет уже созданный кейс.
+Клиент получает изменение позже:
+через обновление экрана, polling или push.
+    end note
+
+    orch -> store: Обновить статус кейса [SQL]
+    store --> orch: Статус обновлён [SQL]
+
+    orch -> notify: Уведомить клиента об изменении статуса [REST-int]
+    activate notify
+    notify -> push: Отправить push об изменении статуса [REST]
+    push -> app: Доставить push [Push]
+    deactivate notify
+
+    orch -> audit: Последующее изменение статуса [REST-int]
+    audit -> auditlog: Записать аудит [REST]
+
+    deactivate orch
+
+    app -> client: Показать обновлённый статус [UI]
+end
+
+legend right
+|= Код |= Тип интеграции |
+| UI | Действие в пользовательском интерфейсе |
+| REST | HTTPS REST/JSON |
+| REST sync | Синхронный HTTPS REST/JSON, ответ возвращается в рамках того же запроса |
+| REST-int | Внутренний HTTPS REST/JSON |
+| Webhook | Асинхронный HTTPS Webhook/JSON |
+| SOAP | SOAP/XML over HTTPS |
+| SQL | SQL/JDBC |
+| Push | APNs/FCM через push-сервис |
+endlegend
+
+@enduml

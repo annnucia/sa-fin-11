@@ -1,0 +1,75 @@
+@startuml
+!include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/C4_Container.puml
+
+title C2 -- Вариант A: синхронный оркестратор подтверждения
+
+LAYOUT_LEFT_RIGHT()
+
+skinparam nodesep 55
+skinparam ranksep 55
+skinparam wrapWidth 190
+skinparam defaultTextAlignment center
+
+Person(client, "Клиент", "Подтверждает или отклоняет операцию")
+Person(cc_operator, "Оператор КЦ", "Смотрит статус и консультирует клиента")
+Person(support, "Поддержка", "Разбирает ручные кейсы")
+
+System_Ext(mobile_app, "Мобильное приложение", "Канал клиента")
+System_Ext(contact_center, "Система КЦ", "Рабочее место оператора")
+
+System_Boundary(confirm_boundary, "Система подтверждения подозрительных операций") {
+    Container(confirm_api, "Confirmation API", "Backend API", "Приём ответов клиента и выдача статуса")
+    Container(orchestrator, "Decision Orchestrator", "Backend service", "Синхронная координация обработки кейса")
+    Container(notification_adapter, "Notification Adapter", "Backend service", "Отправка push и резервных SMS")
+    Container(audit_adapter, "Audit Adapter", "Backend service", "Подготовка записей аудита")
+    ContainerDb(case_store, "Case Store", "Database", "Состояние кейса, дедлайн и текущий статус")
+}
+
+System_Ext(auth_service, "Сервис аутентификации", "Усиленная аутентификация")
+System_Ext(antifraud, "Антифрод", "Риск-сигналы и решения")
+System_Ext(processing, "Процессинг", "Статусы операций")
+System_Ext(card_management, "Управление картами", "Статусы и ограничения карт")
+System_Ext(push_service, "Push-сервис", "Push-уведомления")
+System_Ext(sms_gateway, "SMS-шлюз", "Резервное SMS")
+System_Ext(audit_log, "Audit Log", "Журнал событий")
+
+Rel(client, mobile_app, "Подтверждает или отклоняет", "Mobile UI")
+Rel(mobile_app, confirm_api, "Отправляет ответ / получает статус", "HTTPS REST/JSON")
+
+Rel(cc_operator, contact_center, "Открывает карточку операции", "Web UI")
+Rel(contact_center, confirm_api, "Запрашивает единый статус", "HTTPS REST/JSON")
+Rel(support, confirm_api, "Обрабатывает исключение", "Web UI + HTTPS REST/JSON")
+
+Rel(confirm_api, auth_service, "Проверяет усиленную аутентификацию", "HTTPS REST/JSON")
+Rel(confirm_api, orchestrator, "Передаёт команду клиента", "Внутренний REST/JSON")
+
+Rel(orchestrator, case_store, "Сохраняет состояние кейса", "SQL/JDBC")
+
+Rel(antifraud, orchestrator, "Передаёт сигнал о подозрительной операции", "HTTPS Webhook/JSON")
+Rel(orchestrator, antifraud, "Передаёт ответ клиента и получает решение", "HTTPS REST/JSON")
+
+Rel(orchestrator, processing, "Проверяет статус операции", "SOAP/XML over HTTPS")
+Rel(orchestrator, card_management, "Проверяет статус карты", "SOAP/XML over HTTPS")
+
+Rel(orchestrator, notification_adapter, "Запускает уведомление", "Внутренний REST/JSON")
+Rel(notification_adapter, push_service, "Отправляет push", "HTTPS REST/JSON")
+Rel(notification_adapter, sms_gateway, "Отправляет резервное SMS", "SMPP")
+Rel(push_service, mobile_app, "Доставляет push", "APNs/FCM")
+Rel(sms_gateway, client, "Доставляет SMS", "SMS")
+
+Rel(orchestrator, audit_adapter, "Передаёт события аудита", "Внутренний REST/JSON")
+Rel(audit_adapter, audit_log, "Записывает события", "HTTPS REST/JSON")
+
+legend right
+|= Обозначение |= Значение |
+| Mobile UI | Действие клиента в мобильном приложении |
+| Web UI | Работа сотрудника через интерфейс внутренней системы |
+| HTTPS REST/JSON | Синхронный API-вызов по HTTPS с JSON |
+| HTTPS Webhook/JSON | Входящий callback от внешней системы |
+| SOAP/XML over HTTPS | Интеграция с legacy-системой через SOAP |
+| SQL/JDBC | Доступ к базе данных |
+| SMPP | Протокол отправки SMS через SMS-шлюз |
+| APNs/FCM | Доставка push через Apple Push Notification service или Firebase Cloud Messaging |
+endlegend
+
+@enduml

@@ -1,0 +1,94 @@
+@startuml
+!include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/C4_Container.puml
+
+title C2 -- Вариант B: событийная архитектура подтверждения
+
+LAYOUT_LEFT_RIGHT()
+
+skinparam nodesep 55
+skinparam ranksep 55
+skinparam wrapWidth 190
+skinparam defaultTextAlignment center
+
+Person(client, "Клиент", "Подтверждает или отклоняет операцию")
+Person(cc_operator, "Оператор КЦ", "Смотрит статус и консультирует клиента")
+Person(support, "Поддержка", "Разбирает ручные кейсы")
+
+System_Ext(mobile_app, "Мобильное приложение", "Канал клиента")
+System_Ext(contact_center, "Система КЦ", "Рабочее место оператора")
+
+System_Boundary(confirm_boundary, "Система подтверждения подозрительных операций") {
+    Container(command_api, "Command API", "Backend API", "Принимает команды от приложения и внешних систем")
+    Container(status_api, "Status API", "Backend API", "Отдаёт текущий статус кейса")
+    Container(event_bus, "Event Bus", "Message broker", "Передаёт события между компонентами")
+    Container(notification_worker, "Notification Worker", "Worker", "Выбирает канал и отправляет уведомления")
+    Container(risk_worker, "Risk Integration Worker", "Worker", "Передаёт ответ клиента в антифрод")
+    Container(processing_worker, "Processing Worker", "Worker", "Проверяет статус операции и окно удержания")
+    Container(manual_case_worker, "Manual Case Worker", "Worker", "Создаёт ручные кейсы и контролирует лимит")
+    Container(audit_consumer, "Audit Consumer", "Worker", "Записывает события в audit log")
+    ContainerDb(case_store, "Case / Event Store", "Database", "Состояние кейса, события, дедлайны и ключи идемпотентности")
+}
+
+System_Ext(auth_service, "Сервис аутентификации", "Усиленная аутентификация")
+System_Ext(antifraud, "Антифрод", "Риск-сигналы и решения")
+System_Ext(processing, "Процессинг", "Статусы операций")
+System_Ext(card_management, "Управление картами", "Статусы и ограничения карт")
+System_Ext(push_service, "Push-сервис", "Push-уведомления")
+System_Ext(sms_gateway, "SMS-шлюз", "Резервное SMS")
+System_Ext(audit_log, "Audit Log", "Журнал событий")
+
+Rel(client, mobile_app, "Подтверждает или отклоняет", "Mobile UI")
+Rel(mobile_app, command_api, "Отправляет ответ клиента", "HTTPS REST/JSON")
+Rel(mobile_app, status_api, "Запрашивает статус кейса", "HTTPS REST/JSON")
+
+Rel(cc_operator, contact_center, "Открывает карточку операции", "Web UI")
+Rel(contact_center, status_api, "Запрашивает единый статус", "HTTPS REST/JSON")
+Rel(support, command_api, "Регистрирует ручное действие", "Web UI + HTTPS REST/JSON")
+
+Rel(command_api, auth_service, "Проверяет усиленную аутентификацию", "HTTPS REST/JSON")
+Rel(command_api, case_store, "Сохраняет команду", "SQL/JDBC")
+Rel(command_api, event_bus, "Публикует событие", "Kafka topic")
+
+Rel(antifraud, command_api, "Передаёт risk signal", "HTTPS Webhook/JSON")
+Rel(processing, command_api, "Передаёт изменение статуса", "HTTPS Webhook/XML")
+
+Rel(event_bus, notification_worker, "Событие: уведомить клиента", "Kafka consumer")
+Rel(notification_worker, push_service, "Отправляет push", "HTTPS REST/JSON")
+Rel(notification_worker, sms_gateway, "Отправляет резервное SMS", "SMPP")
+Rel(push_service, mobile_app, "Доставляет push", "APNs/FCM")
+Rel(sms_gateway, client, "Доставляет SMS", "SMS")
+
+Rel(event_bus, risk_worker, "Событие: получен ответ клиента", "Kafka consumer")
+Rel(risk_worker, antifraud, "Передаёт ответ клиента", "HTTPS REST/JSON")
+Rel(antifraud, risk_worker, "Возвращает риск-решение", "HTTPS REST/JSON")
+Rel(risk_worker, event_bus, "Публикует риск-решение", "Kafka topic")
+
+Rel(event_bus, processing_worker, "Событие: проверить операцию", "Kafka consumer")
+Rel(processing_worker, processing, "Проверяет статус операции", "SOAP/XML over HTTPS")
+Rel(processing_worker, card_management, "Проверяет статус карты", "SOAP/XML over HTTPS")
+Rel(processing_worker, event_bus, "Публикует статус кейса", "Kafka topic")
+
+Rel(event_bus, manual_case_worker, "Событие: нужна ручная проверка", "Kafka consumer")
+Rel(manual_case_worker, case_store, "Создаёт ручной кейс", "SQL/JDBC")
+
+Rel(event_bus, audit_consumer, "Все значимые события", "Kafka consumer")
+Rel(audit_consumer, audit_log, "Записывает события", "HTTPS REST/JSON")
+
+Rel(status_api, case_store, "Читает состояние кейса", "SQL/JDBC")
+
+legend right
+|= Обозначение |= Значение |
+| Mobile UI | Действие клиента в мобильном приложении |
+| Web UI | Работа сотрудника через интерфейс внутренней системы |
+| HTTPS REST/JSON | Синхронный API-вызов по HTTPS с JSON |
+| HTTPS Webhook/JSON | Входящий callback от внешней системы |
+| HTTPS Webhook/XML | Входящий callback от legacy-системы в XML |
+| SOAP/XML over HTTPS | Интеграция с legacy-системой через SOAP |
+| Kafka topic | Публикация события в брокер сообщений |
+| Kafka consumer | Чтение события из брокера сообщений |
+| SQL/JDBC | Доступ к базе данных |
+| SMPP | Протокол отправки SMS через SMS-шлюз |
+| APNs/FCM | Доставка push через Apple Push Notification service или Firebase Cloud Messaging |
+endlegend
+
+@enduml

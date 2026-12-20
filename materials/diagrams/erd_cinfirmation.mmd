@@ -1,0 +1,131 @@
+erDiagram
+    CUSTOMER {
+        string customer_id PK
+        string external_customer_id
+        string status
+    }
+
+    CARD {
+        string card_id PK
+        string customer_id FK
+        string card_token
+        string masked_pan
+        string card_status
+    }
+
+    OPERATION {
+        string operation_id PK
+        string customer_id FK
+        string card_id FK
+        decimal amount
+        string currency
+        string merchant_name
+        string operation_status
+        decimal risk_score
+        datetime operation_created_at
+        datetime hold_expires_at
+    }
+
+    CONFIRMATION_CASE {
+        string case_id PK
+        string operation_id FK
+        string customer_id FK
+        string card_id FK
+        string case_status
+        string case_reason
+        datetime deadline_at
+        datetime closed_at
+        string idempotency_key
+    }
+
+    NOTIFICATION {
+        string notification_id PK
+        string case_id FK
+        string channel
+        string notification_status
+        int attempt_no
+        datetime sent_at
+        datetime delivered_at
+        string failure_code
+    }
+
+    AUTH_CHECK {
+        string auth_check_id PK
+        string case_id FK
+        string auth_method
+        string auth_status
+        datetime requested_at
+        datetime completed_at
+    }
+
+    CLIENT_RESPONSE {
+        string response_id PK
+        string case_id FK
+        string auth_check_id FK
+        string response_type
+        string response_status
+        datetime responded_at
+        string idempotency_key
+    }
+
+    RISK_DECISION {
+        string risk_decision_id PK
+        string case_id FK
+        string response_id FK
+        string decision_type
+        string decision_reason
+        decimal risk_score
+        datetime decided_at
+    }
+
+    MANUAL_REVIEW {
+        string manual_review_id PK
+        string case_id FK
+        string review_status
+        string review_reason
+        string priority
+        datetime created_at
+        datetime resolved_at
+        string resolution
+    }
+
+    INTEGRATION_CALL {
+        string integration_call_id PK
+        string case_id FK
+        string system_name
+        string integration_type
+        string business_action
+        string call_status
+        string error_code
+        datetime started_at
+        datetime finished_at
+    }
+
+    AUDIT_EVENT {
+        string audit_event_id PK
+        string case_id FK
+        string event_type
+        string event_source
+        string actor_type
+        datetime created_at
+    }
+
+    CUSTOMER ||--o{ CARD : has
+    CUSTOMER ||--o{ OPERATION : owns
+    CARD ||--o{ OPERATION : used_in
+
+    OPERATION ||--o| CONFIRMATION_CASE : creates
+    CUSTOMER ||--o{ CONFIRMATION_CASE : has
+    CARD ||--o{ CONFIRMATION_CASE : related_to
+
+    CONFIRMATION_CASE ||--o{ NOTIFICATION : sends
+    CONFIRMATION_CASE ||--o{ AUTH_CHECK : checks
+    AUTH_CHECK ||--o| CLIENT_RESPONSE : authorizes
+    CONFIRMATION_CASE ||--o{ CLIENT_RESPONSE : receives
+
+    CONFIRMATION_CASE ||--o{ RISK_DECISION : gets
+    CLIENT_RESPONSE o|--o{ RISK_DECISION : used_for
+
+    CONFIRMATION_CASE ||--o{ MANUAL_REVIEW : may_require
+    CONFIRMATION_CASE ||--o{ INTEGRATION_CALL : calls
+    CONFIRMATION_CASE ||--o{ AUDIT_EVENT : logs
